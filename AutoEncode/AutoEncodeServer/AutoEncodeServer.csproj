@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Authors>Daniel Shinevar</Authors>
     <Description>Server that automates the calling of FFmpeg to encode video files.</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -14,10 +14,10 @@
 
   <ItemGroup>
     <PackageReference Include="Castle.Windsor" Version="6.0.0" />
-    <PackageReference Include="Microsoft.VisualStudio.Threading.Only" Version="17.14.15" />
-    <PackageReference Include="NetMQ" Version="4.0.2.1" />
-    <PackageReference Include="System.Text.Json" Version="9.0.9" />
-    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+    <PackageReference Include="Microsoft.VisualStudio.Threading.Only" Version="18.13.4" />
+    <PackageReference Include="NetMQ" Version="4.0.4.5" />
+    <PackageReference Include="System.Text.Json" Version="11.0.1" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup>

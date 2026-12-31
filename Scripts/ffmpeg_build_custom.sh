@@ -1,0 +1,479 @@
+#!/usr/bin/env bash
+#
+# Builds a CPU-optimized FFmpeg with x264, multi-bit-depth x265, common audio
+# codecs, AV1 encoders/decoder, and subtitle rendering. Intended for Debian/Ubuntu.
+# Installs verified executables to /usr/local/bin.
+#
+# Native CPU tuning can make the installed binaries unsuitable for other CPU
+# generations. Override BUILD_JOBS to limit parallel compilation if needed.
+
+set -Eeuo pipefail
+
+readonly PREFIX="${FFMPEG_PREFIX:-$HOME/ffmpeg_build_custom}"
+readonly SOURCES="${FFMPEG_SOURCES:-$HOME/ffmpeg_sources_custom}"
+readonly LOG_FILE="${FFMPEG_BUILD_LOG:-$HOME/ffmpeg_build_custom.log}"
+readonly BUILD_CFLAGS="-O3 -march=native -mtune=native"
+readonly BUILD_CXXFLAGS="-O3 -march=native -mtune=native"
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  cat <<'USAGE'
+Usage: ffmpeg_build_custom.sh [--help]
+
+Builds and installs an optimized FFmpeg and its codec tools on Debian/Ubuntu.
+The custom sources and install prefix are separate from ffmpeg_build.sh:
+  FFMPEG_PREFIX   install/build prefix (default: ~/ffmpeg_build_custom)
+  FFMPEG_SOURCES  source tree (default: ~/ffmpeg_sources_custom)
+  BUILD_JOBS      parallel build jobs (default: number of CPU cores)
+  FFMPEG_BUILD_LOG log file (default: ~/ffmpeg_build_custom.log)
+
+Dolby Vision encoding through libx265 requires a compatible Dolby Vision RPU
+file and profile. Use FFmpeg's -x265-params option to pass
+dolby-vision-profile and dolby-vision-rpu to x265. This build does not provide
+Dolby Vision RPU extraction or processing tools.
+The installed binaries use native CPU tuning and may not run on older CPUs.
+USAGE
+  exit 0
+fi
+
+if [[ $# -ne 0 ]]; then
+  printf 'Unsupported argument: %s\nUse --help for usage.\n' "$1" >&2
+  exit 2
+fi
+
+if [[ "$(uname -s)" != "Linux" ]]; then
+  echo "This build script requires Linux." >&2
+  exit 1
+fi
+
+if [[ ! -r /etc/os-release ]]; then
+  echo "Cannot identify the Linux distribution (/etc/os-release is missing)." >&2
+  exit 1
+fi
+
+# shellcheck disable=SC1091
+source /etc/os-release
+case "${ID:-}" in
+  debian|ubuntu|linuxmint|pop)
+    ;;
+  *)
+    echo "This script supports Debian/Ubuntu and compatible distributions only." >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$EUID" -ne 0 ]] && ! command -v sudo >/dev/null 2>&1; then
+  echo "Run as root or install sudo; package installation and final deployment need elevated privileges." >&2
+  exit 1
+fi
+
+if [[ "$EUID" -ne 0 ]]; then
+  sudo -v
+fi
+
+mkdir -p "$(dirname "$LOG_FILE")"
+touch "$LOG_FILE"
+exec > >(tee -a "$LOG_FILE") 2>&1
+
+on_error() {
+  local status=$?
+  printf '\nERROR: command failed at line %s (exit %s). See %s\n' \
+    "${BASH_LINENO[0]:-unknown}" "$status" "$LOG_FILE" >&2
+  exit "$status"
+}
+trap on_error ERR
+
+run_root() {
+  if [[ "$EUID" -eq 0 ]]; then
+    "$@"
+  else
+    sudo "$@"
+  fi
+}
+
+if [[ -n "${BUILD_JOBS:-}" ]]; then
+  JOBS="$BUILD_JOBS"
+else
+  JOBS="$(nproc)"
+fi
+if [[ ! "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "BUILD_JOBS must be a positive integer." >&2
+  exit 2
+fi
+
+export CFLAGS="${CFLAGS:+$CFLAGS }$BUILD_CFLAGS"
+export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$BUILD_CXXFLAGS"
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib64/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export PATH="$PREFIX/bin:$PATH"
+
+clone_or_update() {
+  local url=$1
+  local directory=$2
+
+  if [[ -d "$directory/.git" ]]; then
+    git -C "$directory" pull --ff-only --depth 1
+  else
+    git clone --depth 1 "$url" "$directory"
+  fi
+}
+
+install_dependencies() {
+  echo "==> Installing Debian/Ubuntu build dependencies"
+  run_root apt-get update -qq
+  run_root apt-get install -y \
+    autoconf \
+    automake \
+    build-essential \
+    cmake \
+    git \
+    libass-dev \
+    libfontconfig1-dev \
+    libfreetype6-dev \
+    libfribidi-dev \
+    libgnutls28-dev \
+    libharfbuzz-dev \
+    libnuma-dev \
+    libtool \
+    libxcb-shape0-dev \
+    libxcb-shm0-dev \
+    libxcb-xfixes0-dev \
+    libxcb1-dev \
+    libsdl2-dev \
+    libunistring-dev \
+    meson \
+    nasm \
+    ninja-build \
+    pkg-config \
+    texinfo \
+    wget \
+    yasm \
+    zlib1g-dev
+}
+
+build_nasm() (
+  echo "==> Building NASM"
+  local archive="$SOURCES/nasm-2.16.03.tar.bz2"
+  local source="$SOURCES/nasm-2.16.03"
+  if [[ ! -d "$source" ]]; then
+    wget -q -O "$archive" https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.bz2
+    tar -xjf "$archive" -C "$SOURCES"
+  fi
+  cd "$source"
+  ./autogen.sh
+  ./configure --prefix="$PREFIX" --bindir="$PREFIX/bin"
+  make -j"$JOBS"
+  make install
+)
+
+build_x264() (
+  echo "==> Building x264"
+  clone_or_update https://code.videolan.org/videolan/x264.git "$SOURCES/x264"
+  cd "$SOURCES/x264"
+  ./configure \
+    --prefix="$PREFIX" \
+    --bindir="$PREFIX/bin" \
+    --enable-static \
+    --enable-pic \
+    --enable-lto
+  make -j"$JOBS"
+  make install
+)
+
+build_x265() (
+  echo "==> Building x265 with 8-, 10-, and 12-bit support"
+  clone_or_update https://bitbucket.org/multicoreware/x265_git.git "$SOURCES/x265_git"
+
+  local build_root="$SOURCES/x265_git/build/linux"
+  mkdir -p "$build_root"/{8bit,10bit,12bit}
+  cd "$build_root"
+
+  (
+    cd 12bit
+    cmake ../../../source \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_FLAGS="$BUILD_CFLAGS" \
+      -DCMAKE_CXX_FLAGS="$BUILD_CXXFLAGS" \
+      -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+      -DHIGH_BIT_DEPTH=ON \
+      -DMAIN12=ON \
+      -DENABLE_HDR10_PLUS=ON \
+      -DEXPORT_C_API=OFF \
+      -DENABLE_SHARED=OFF \
+      -DENABLE_CLI=OFF
+    cmake --build . --parallel "$JOBS"
+  )
+
+  (
+    cd 10bit
+    cmake ../../../source \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_FLAGS="$BUILD_CFLAGS" \
+      -DCMAKE_CXX_FLAGS="$BUILD_CXXFLAGS" \
+      -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+      -DHIGH_BIT_DEPTH=ON \
+      -DENABLE_HDR10_PLUS=ON \
+      -DEXPORT_C_API=OFF \
+      -DENABLE_SHARED=OFF \
+      -DENABLE_CLI=OFF
+    cmake --build . --parallel "$JOBS"
+  )
+
+  (
+    cd 8bit
+    ln -sfn ../10bit/libx265.a libx265_main10.a
+    ln -sfn ../12bit/libx265.a libx265_main12.a
+    cmake ../../../source \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_FLAGS="$BUILD_CFLAGS" \
+      -DCMAKE_CXX_FLAGS="$BUILD_CXXFLAGS" \
+      -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+      -DENABLE_HDR10_PLUS=ON \
+      -DENABLE_SHARED=OFF \
+      -DENABLE_CLI=ON \
+      "-DEXTRA_LIB=x265_main10.a;x265_main12.a" \
+      -DEXTRA_LINK_FLAGS=-L. \
+      -DLINKED_10BIT=ON \
+      -DLINKED_12BIT=ON
+    cmake --build . --parallel "$JOBS"
+
+    mv libx265.a libx265_main.a
+    rm -f libx265.a
+    ar -M <<'AR_CMDS'
+CREATE libx265.a
+ADDLIB libx265_main.a
+ADDLIB libx265_main10.a
+ADDLIB libx265_main12.a
+SAVE
+END
+AR_CMDS
+    ranlib libx265.a
+    cmake --install .
+  )
+)
+
+build_lame() (
+  echo "==> Building LAME"
+  local archive="$SOURCES/lame-3.100.tar.gz"
+  local source="$SOURCES/lame-3.100"
+  if [[ ! -d "$source" ]]; then
+    wget -q -O "$archive" https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+    tar -xzf "$archive" -C "$SOURCES"
+  fi
+  cd "$source"
+  ./configure \
+    --prefix="$PREFIX" \
+    --bindir="$PREFIX/bin" \
+    --disable-shared \
+    --enable-nasm
+  make -j"$JOBS"
+  make install
+)
+
+build_opus() (
+  echo "==> Building Opus"
+  clone_or_update https://github.com/xiph/opus.git "$SOURCES/opus"
+  cd "$SOURCES/opus"
+  ./autogen.sh
+  ./configure \
+    --prefix="$PREFIX" \
+    --disable-shared \
+    --enable-static
+  make -j"$JOBS"
+  make install
+)
+
+build_libaom() (
+  echo "==> Building libaom"
+  clone_or_update https://aomedia.googlesource.com/aom "$SOURCES/aom"
+  cmake -S "$SOURCES/aom" -B "$SOURCES/aom/build-custom" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS="$BUILD_CFLAGS" \
+    -DCMAKE_CXX_FLAGS="$BUILD_CXXFLAGS" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DENABLE_NASM=ON \
+    -DENABLE_TESTS=OFF \
+    -DENABLE_TOOLS=OFF
+  cmake --build "$SOURCES/aom/build-custom" --parallel "$JOBS"
+  cmake --install "$SOURCES/aom/build-custom"
+)
+
+build_svtav1() (
+  echo "==> Building SVT-AV1"
+  clone_or_update https://gitlab.com/AOMediaCodec/SVT-AV1.git "$SOURCES/SVT-AV1"
+  cmake -S "$SOURCES/SVT-AV1" -B "$SOURCES/SVT-AV1/build-custom" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS="$BUILD_CFLAGS" \
+    -DCMAKE_CXX_FLAGS="$BUILD_CXXFLAGS" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DBUILD_TESTING=OFF \
+    -DBUILD_DEC=OFF
+  cmake --build "$SOURCES/SVT-AV1/build-custom" --parallel "$JOBS"
+  cmake --install "$SOURCES/SVT-AV1/build-custom"
+)
+
+build_libvpx() (
+  echo "==> Building libvpx with high-bit-depth VP9 support"
+  clone_or_update https://chromium.googlesource.com/webm/libvpx.git "$SOURCES/libvpx"
+  cd "$SOURCES/libvpx"
+  ./configure \
+    --prefix="$PREFIX" \
+    --disable-examples \
+    --disable-shared \
+    --disable-unit-tests \
+    --enable-pic \
+    --enable-static \
+    --enable-vp9-highbitdepth \
+    --as=yasm
+  make -j"$JOBS"
+  make install
+)
+
+build_dav1d() (
+  echo "==> Building dav1d"
+  clone_or_update https://code.videolan.org/videolan/dav1d.git "$SOURCES/dav1d"
+  local build_dir="$SOURCES/dav1d/build-custom"
+  if [[ -f "$build_dir/meson-private/coredata.dat" ]]; then
+    meson setup --reconfigure "$build_dir" \
+      --buildtype=release \
+      --default-library=static \
+      --prefix="$PREFIX" \
+      --libdir=lib \
+      -Denable_tools=false \
+      -Denable_tests=false \
+      -Denable_examples=false
+  else
+    meson setup "$build_dir" "$SOURCES/dav1d" \
+      --buildtype=release \
+      --default-library=static \
+      --prefix="$PREFIX" \
+      --libdir=lib \
+      -Denable_tools=false \
+      -Denable_tests=false \
+      -Denable_examples=false
+  fi
+  ninja -C "$build_dir"
+  ninja -C "$build_dir" install
+)
+
+build_ffmpeg() (
+  echo "==> Building FFmpeg"
+  clone_or_update https://github.com/FFmpeg/FFmpeg.git "$SOURCES/ffmpeg"
+  cd "$SOURCES/ffmpeg"
+  ./configure \
+    --prefix="$PREFIX" \
+    --bindir="$PREFIX/bin" \
+    --pkg-config-flags="--static" \
+    --extra-cflags="-I$PREFIX/include $BUILD_CFLAGS" \
+    --extra-ldflags="-L$PREFIX/lib" \
+    --extra-libs="-lpthread -lm" \
+    --ld="g++" \
+    --enable-gpl \
+    --enable-lto \
+    --enable-gnutls \
+    --enable-libass \
+    --enable-libfontconfig \
+    --enable-libfreetype \
+    --enable-libfribidi \
+    --enable-libharfbuzz \
+    --enable-libmp3lame \
+    --enable-libopus \
+    --enable-libaom \
+    --enable-libsvtav1 \
+    --enable-libvpx \
+    --enable-libdav1d \
+    --enable-libx264 \
+    --enable-libx265 \
+    --enable-libxcb \
+    --enable-libxcb-shm \
+    --enable-libxcb-xfixes \
+    --enable-libxcb-shape \
+    --enable-sdl2 \
+    --enable-pthreads
+  make -j"$JOBS"
+  make install
+)
+
+verify_and_install() {
+  local ffmpeg="$PREFIX/bin/ffmpeg"
+  local ffprobe="$PREFIX/bin/ffprobe"
+  local encoder_list="$SOURCES/ffmpeg-encoders.txt"
+  local decoder_list="$SOURCES/ffmpeg-decoders.txt"
+  local x265_encoder_help="$SOURCES/ffmpeg-libx265-help.txt"
+  local x265_help="$SOURCES/x265-fullhelp.txt"
+  local encoder
+  local required_files=(
+    "$ffmpeg"
+    "$ffprobe"
+    "$PREFIX/bin/x264"
+    "$PREFIX/bin/x265"
+    "$PREFIX/bin/lame"
+  )
+
+  echo "==> Verifying requested encoders, decoder, and Dolby Vision hooks"
+  "$ffmpeg" -hide_banner -encoders > "$encoder_list"
+  "$ffmpeg" -hide_banner -decoders > "$decoder_list"
+  "$ffmpeg" -hide_banner -h encoder=libx265 > "$x265_encoder_help" 2>&1
+  "$PREFIX/bin/x265" --fullhelp > "$x265_help" 2>&1
+
+  for encoder in libx264 libx265 libmp3lame libopus libaom_av1 libsvtav1 libvpx_vp8 libvpx_vp9; do
+    if ! grep -Eq "[[:space:]]${encoder}([[:space:]]|$)" "$encoder_list"; then
+      echo "Required FFmpeg encoder is missing: $encoder" >&2
+      return 1
+    fi
+  done
+  if ! grep -Eq '[[:space:]]libdav1d([[:space:]]|$)' "$decoder_list"; then
+    echo "Required FFmpeg AV1 decoder is missing: libdav1d" >&2
+    return 1
+  fi
+  if ! grep -q -- '--dolby-vision-profile' "$x265_help" ||
+     ! grep -q -- '--dolby-vision-rpu' "$x265_help"; then
+    echo "This x265 build does not expose Dolby Vision profile/RPU options." >&2
+    return 1
+  fi
+  if ! grep -q 'x265-params' "$x265_encoder_help"; then
+    echo "FFmpeg's libx265 encoder does not expose x265 parameter forwarding." >&2
+    return 1
+  fi
+  for pixel_format in yuv420p10le yuv420p12le; do
+    if ! grep -q "$pixel_format" "$x265_encoder_help"; then
+      echo "The FFmpeg libx265 encoder is missing $pixel_format support." >&2
+      return 1
+    fi
+  done
+
+  for file in "${required_files[@]}"; do
+    if [[ ! -x "$file" ]]; then
+      echo "Expected executable is missing: $file" >&2
+      return 1
+    fi
+  done
+
+  echo "==> Installing verified executables into /usr/local/bin"
+  for file in "${required_files[@]}"; do
+    run_root install -m 0755 "$file" /usr/local/bin/
+  done
+  if [[ -x "$PREFIX/bin/ffplay" ]]; then
+    run_root install -m 0755 "$PREFIX/bin/ffplay" /usr/local/bin/ffplay
+  fi
+  hash -r
+  echo "Build and installation completed. Log: $LOG_FILE"
+}
+
+main() {
+  mkdir -p "$PREFIX" "$SOURCES"
+  install_dependencies
+  build_nasm
+  build_x264
+  build_x265
+  build_lame
+  build_opus
+  build_libaom
+  build_svtav1
+  build_libvpx
+  build_dav1d
+  build_ffmpeg
+  verify_and_install
+}
+
+main "$@"
