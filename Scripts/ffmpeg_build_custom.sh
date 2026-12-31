@@ -373,24 +373,18 @@ build_dav1d() (
     return 1
   fi
 
-  local meson_options=(
-    --buildtype=release
-    --default-library=static
-    --prefix="$PREFIX"
-    --libdir=lib
-    -Denable_tools=false
-    -Denable_tests=false
-    -Denable_examples=false
-  )
-  if [[ -f "$build_dir/meson-private/coredata.dat" && -f "$build_dir/build.ninja" ]]; then
-    meson setup --reconfigure "${meson_options[@]}" "$build_dir"
-  else
-    if [[ -e "$build_dir" ]]; then
-      echo "Removing incomplete dav1d build directory: $build_dir"
-      rm -rf -- "$build_dir"
-    fi
-    meson setup "${meson_options[@]}" "$build_dir" "$source_dir"
+  if [[ -e "$build_dir" ]]; then
+    echo "Recreating dav1d build directory: $build_dir"
+    rm -rf -- "$build_dir"
   fi
+  meson setup "$build_dir" "$source_dir" \
+    --buildtype=release \
+    --default-library=static \
+    --prefix="$PREFIX" \
+    --libdir=lib \
+    -Denable_tools=false \
+    -Denable_tests=false \
+    -Denable_examples=false
   ninja -C "$build_dir"
   ninja -C "$build_dir" install
 )
