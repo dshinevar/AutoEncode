@@ -495,7 +495,7 @@ verify_and_install() {
     echo "x265 --fullhelp returned status $x265_help_status; validating its captured output."
   fi
 
-  for encoder in libx264 libx265 libmp3lame libopus libaom_av1 libsvtav1 libvpx_vp8 libvpx_vp9; do
+  for encoder in libx264 libx265 libmp3lame libopus libaom-av1 libsvtav1 libvpx_vp8 libvpx_vp9; do
     if ! grep -Eq "[[:space:]]${encoder}([[:space:]]|$)" "$encoder_list"; then
       echo "Required FFmpeg encoder is missing: $encoder" >&2
       return 1
