@@ -449,8 +449,8 @@ verify_and_install() {
   )
 
   echo "==> Verifying requested encoders, decoder, and Dolby Vision hooks"
-  "$ffmpeg" -hide_banner -encoders > "$encoder_list"
-  "$ffmpeg" -hide_banner -decoders > "$decoder_list"
+  "$ffmpeg" -hide_banner -encoders > "$encoder_list" 2>&1
+  "$ffmpeg" -hide_banner -decoders > "$decoder_list" 2>&1
   "$ffmpeg" -hide_banner -h encoder=libx265 > "$x265_encoder_help" 2>&1
   if "$PREFIX/bin/x265" --fullhelp > "$x265_help" 2>&1; then
     :
