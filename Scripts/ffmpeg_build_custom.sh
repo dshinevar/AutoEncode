@@ -191,6 +191,7 @@ build_x265() (
   clone_or_update https://bitbucket.org/multicoreware/x265_git.git "$SOURCES/x265_git"
 
   local build_root="$SOURCES/x265_git/build/linux"
+  local x265_cxxflags="$BUILD_CXXFLAGS -include cstdint"
   mkdir -p "$build_root"/{8bit,10bit,12bit}
   cd "$build_root"
 
@@ -199,7 +200,7 @@ build_x265() (
     cmake ../../../source \
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_C_FLAGS="$BUILD_CFLAGS" \
-      -DCMAKE_CXX_FLAGS="$BUILD_CXXFLAGS" \
+      -DCMAKE_CXX_FLAGS="$x265_cxxflags" \
       -DCMAKE_INSTALL_PREFIX="$PREFIX" \
       -DHIGH_BIT_DEPTH=ON \
       -DMAIN12=ON \
@@ -215,7 +216,7 @@ build_x265() (
     cmake ../../../source \
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_C_FLAGS="$BUILD_CFLAGS" \
-      -DCMAKE_CXX_FLAGS="$BUILD_CXXFLAGS" \
+      -DCMAKE_CXX_FLAGS="$x265_cxxflags" \
       -DCMAKE_INSTALL_PREFIX="$PREFIX" \
       -DHIGH_BIT_DEPTH=ON \
       -DENABLE_HDR10_PLUS=ON \
@@ -232,7 +233,7 @@ build_x265() (
     cmake ../../../source \
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_C_FLAGS="$BUILD_CFLAGS" \
-      -DCMAKE_CXX_FLAGS="$BUILD_CXXFLAGS" \
+      -DCMAKE_CXX_FLAGS="$x265_cxxflags" \
       -DCMAKE_INSTALL_PREFIX="$PREFIX" \
       -DENABLE_HDR10_PLUS=ON \
       -DENABLE_SHARED=OFF \
