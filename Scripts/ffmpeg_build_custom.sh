@@ -78,7 +78,7 @@ if [[ "$EUID" -ne 0 ]]; then
 fi
 
 mkdir -p "$(dirname "$LOG_FILE")"
-touch "$LOG_FILE"
+: > "$LOG_FILE"
 echo "Build log: $LOG_FILE"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
@@ -438,6 +438,7 @@ verify_and_install() {
   local decoder_list="$SOURCES/ffmpeg-decoders.txt"
   local x265_encoder_help="$SOURCES/ffmpeg-libx265-help.txt"
   local x265_help="$SOURCES/x265-fullhelp.txt"
+  local x265_help_status=0
   local encoder
   local required_files=(
     "$ffmpeg"
@@ -451,7 +452,16 @@ verify_and_install() {
   "$ffmpeg" -hide_banner -encoders > "$encoder_list"
   "$ffmpeg" -hide_banner -decoders > "$decoder_list"
   "$ffmpeg" -hide_banner -h encoder=libx265 > "$x265_encoder_help" 2>&1
-  "$PREFIX/bin/x265" --fullhelp > "$x265_help" 2>&1
+  if "$PREFIX/bin/x265" --fullhelp > "$x265_help" 2>&1; then
+    :
+  else
+    x265_help_status=$?
+    if [[ ! -s "$x265_help" ]]; then
+      echo "x265 --fullhelp exited with status $x265_help_status and produced no help output." >&2
+      return "$x265_help_status"
+    fi
+    echo "x265 --fullhelp returned status $x265_help_status; validating its captured output."
+  fi
 
   for encoder in libx264 libx265 libmp3lame libopus libaom_av1 libsvtav1 libvpx_vp8 libvpx_vp9; do
     if ! grep -Eq "[[:space:]]${encoder}([[:space:]]|$)" "$encoder_list"; then
