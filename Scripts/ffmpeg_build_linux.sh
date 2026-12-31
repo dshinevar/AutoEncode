@@ -18,20 +18,20 @@ if [[ -n "${SUDO_USER:-}" ]]; then
     LOG_HOME="$sudo_user_home"
   fi
 fi
-readonly LOG_FILE="${FFMPEG_BUILD_LOG:-$LOG_HOME/ffmpeg_build_custom.log}"
+readonly LOG_FILE="${FFMPEG_BUILD_LOG:-$LOG_HOME/ffmpeg_build_linux.log}"
 readonly BUILD_CFLAGS="-O3 -march=native -mtune=native"
 readonly BUILD_CXXFLAGS="-O3 -march=native -mtune=native"
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   cat <<'USAGE'
-Usage: ffmpeg_build_custom.sh [--help]
+Usage: ffmpeg_build_linux.sh [--help]
 
 Builds and installs an optimized FFmpeg and its codec tools on Debian/Ubuntu.
 The custom sources and install prefix are separate from ffmpeg_build.sh:
   FFMPEG_PREFIX   install/build prefix (default: ~/ffmpeg_build_custom)
   FFMPEG_SOURCES  source tree (default: ~/ffmpeg_sources_custom)
   BUILD_JOBS      parallel build jobs (default: number of CPU cores)
-  FFMPEG_BUILD_LOG log file (default: invoking user's home/ffmpeg_build_custom.log)
+  FFMPEG_BUILD_LOG log file (default: invoking user's home/ffmpeg_build_linux.log)
 
 Git sources are freshly cloned each run; their prior source/build directories
 and local changes are replaced after each successful clone.
@@ -99,6 +99,33 @@ run_root() {
   else
     sudo "$@"
   fi
+}
+
+run_build_command() {
+  local output_file status diagnostics
+  local -a pipeline_status
+  output_file="$(mktemp)"
+  if "$@" 2>&1 | tee -a "$LOG_FILE" "$output_file" | grep --line-buffered -Eiv 'warning' | grep --line-buffered -Ei 'error:|fatal error|undefined reference|cannot find|no such file|not found|failed|failure|error [0-9]+' >&2; then
+    pipeline_status=("${PIPESTATUS[@]}")
+  else
+    pipeline_status=("${PIPESTATUS[@]}")
+  fi
+  status="${pipeline_status[0]}"
+  if [[ "$status" -eq 0 && "${pipeline_status[1]}" -ne 0 ]]; then
+    status="${pipeline_status[1]}"
+  fi
+
+  if [[ "$status" -ne 0 ]]; then
+    printf '\nBuild command failed:' >&2
+    printf ' %q' "$@" >&2
+    printf '\n' >&2
+    diagnostics="$(grep -Eiv 'warning' "$output_file" | grep -Ei 'error:|fatal error|undefined reference|cannot find|no such file|not found|failed|failure|error [0-9]+' || true)"
+    if [[ -z "$diagnostics" ]]; then
+      grep -Eiv 'warning' "$output_file" | tail -n 40 >&2 || true
+    fi
+  fi
+  rm -f -- "$output_file"
+  return "$status"
 }
 
 if [[ -n "${BUILD_JOBS:-}" ]]; then
@@ -200,7 +227,7 @@ build_nasm() (
   cd "$source"
   ./autogen.sh
   ./configure --prefix="$PREFIX" --bindir="$PREFIX/bin"
-  make -j"$JOBS"
+  run_build_command make -j"$JOBS"
   make install
 )
 
@@ -214,7 +241,7 @@ build_x264() (
     --enable-static \
     --enable-pic \
     --enable-lto
-  make -j"$JOBS"
+  run_build_command make -j"$JOBS"
   make install
 )
 
@@ -240,7 +267,7 @@ build_x265() (
       -DEXPORT_C_API=OFF \
       -DENABLE_SHARED=OFF \
       -DENABLE_CLI=OFF
-    cmake --build . --parallel "$JOBS"
+    run_build_command cmake --build . --parallel "$JOBS"
   )
 
   (
@@ -255,7 +282,7 @@ build_x265() (
       -DEXPORT_C_API=OFF \
       -DENABLE_SHARED=OFF \
       -DENABLE_CLI=OFF
-    cmake --build . --parallel "$JOBS"
+    run_build_command cmake --build . --parallel "$JOBS"
   )
 
   (
@@ -274,7 +301,7 @@ build_x265() (
       -DEXTRA_LINK_FLAGS=-L. \
       -DLINKED_10BIT=ON \
       -DLINKED_12BIT=ON
-    cmake --build . --parallel "$JOBS"
+    run_build_command cmake --build . --parallel "$JOBS"
 
     mv libx265.a libx265_main.a
     rm -f libx265.a
@@ -330,7 +357,7 @@ build_lame() (
     --bindir="$PREFIX/bin" \
     --disable-shared \
     --enable-nasm
-  make -j"$JOBS"
+  run_build_command make -j"$JOBS"
   make install
 )
 
@@ -343,7 +370,7 @@ build_opus() (
     --prefix="$PREFIX" \
     --disable-shared \
     --enable-static
-  make -j"$JOBS"
+  run_build_command make -j"$JOBS"
   make install
 )
 
@@ -359,7 +386,7 @@ build_libaom() (
     -DENABLE_NASM=ON \
     -DENABLE_TESTS=OFF \
     -DENABLE_TOOLS=OFF
-  cmake --build "$SOURCES/aom/build-custom" --parallel "$JOBS"
+  run_build_command cmake --build "$SOURCES/aom/build-custom" --parallel "$JOBS"
   cmake --install "$SOURCES/aom/build-custom"
 )
 
@@ -374,7 +401,7 @@ build_svtav1() (
     -DBUILD_SHARED_LIBS=OFF \
     -DBUILD_TESTING=OFF \
     -DBUILD_DEC=OFF
-  cmake --build "$SOURCES/SVT-AV1/build-custom" --parallel "$JOBS"
+  run_build_command cmake --build "$SOURCES/SVT-AV1/build-custom" --parallel "$JOBS"
   cmake --install "$SOURCES/SVT-AV1/build-custom"
 )
 
@@ -391,7 +418,7 @@ build_libvpx() (
     --enable-static \
     --enable-vp9-highbitdepth \
     --as=yasm
-  make -j"$JOBS"
+  run_build_command make -j"$JOBS"
   make install
 )
 
@@ -417,7 +444,7 @@ build_dav1d() (
     -Denable_tools=false \
     -Denable_tests=false \
     -Denable_examples=false
-  ninja -C "$build_dir"
+  run_build_command ninja -C "$build_dir"
   ninja -C "$build_dir" install
 )
 
@@ -459,7 +486,7 @@ build_ffmpeg() (
     --enable-libxcb-shape \
     --enable-sdl2 \
     --enable-pthreads
-  make -j"$JOBS"
+  run_build_command make -j"$JOBS"
   make install
 )
 
