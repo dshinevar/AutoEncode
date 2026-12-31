@@ -257,6 +257,31 @@ AR_CMDS
     ranlib libx265.a
     cmake --install .
   )
+
+  local pkgconfig_dir="$PREFIX/lib/pkgconfig"
+  local x265_pc="$pkgconfig_dir/x265.pc"
+  mkdir -p "$pkgconfig_dir"
+  if [[ ! -s "$x265_pc" ]]; then
+    cat > "$x265_pc" <<PC_FILE
+prefix=$PREFIX
+exec_prefix=\${prefix}
+libdir=\${exec_prefix}/lib
+includedir=\${prefix}/include
+
+Name: x265
+Description: H.265/HEVC video encoder
+Version: 0.0
+Libs: -L\${libdir} -lx265
+Libs.private: -lstdc++ -lm -lnuma -ldl
+Cflags: -I\${includedir}
+PC_FILE
+  fi
+
+  if ! pkg-config --exists x265; then
+    echo "x265 was built, but pkg-config cannot find $x265_pc." >&2
+    return 1
+  fi
+  echo "x265 pkg-config metadata: $(pkg-config --modversion x265) ($(pkg-config --static --libs x265))"
 )
 
 build_lame() (
@@ -369,6 +394,10 @@ build_ffmpeg() (
   echo "==> Building FFmpeg"
   clone_or_update https://github.com/FFmpeg/FFmpeg.git "$SOURCES/ffmpeg"
   cd "$SOURCES/ffmpeg"
+  if ! pkg-config --exists x265; then
+    echo "FFmpeg configuration requires x265 via pkg-config; x265.pc is not resolvable." >&2
+    return 1
+  fi
   ./configure \
     --prefix="$PREFIX" \
     --bindir="$PREFIX/bin" \
