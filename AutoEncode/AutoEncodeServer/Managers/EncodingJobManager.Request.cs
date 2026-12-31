@@ -211,7 +211,7 @@ public partial class EncodingJobManager : IEncodingJobManager
     public IEnumerable<EncodingJobData> GetEncodingJobQueue()
     {
         using Lock.Scope scope = _lock.EnterScope();
-        return _encodingJobQueue.Select(encodingJob => encodingJob.ToEncodingJobData()).ToList();
+        return [.. _encodingJobQueue.Select(encodingJob => encodingJob.ToEncodingJobData())];
     }
 
     public EncodingJobStatus? GetEncodingJobStatusBySourceFileGuid(Guid sourceFileGuid)
