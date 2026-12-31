@@ -33,6 +33,9 @@ The custom sources and install prefix are separate from ffmpeg_build.sh:
   BUILD_JOBS      parallel build jobs (default: number of CPU cores)
   FFMPEG_BUILD_LOG log file (default: invoking user's home/ffmpeg_build_custom.log)
 
+Git sources are freshly cloned each run; their prior source/build directories
+and local changes are replaced after each successful clone.
+
 Dolby Vision encoding through libx265 requires a compatible Dolby Vision RPU
 file and profile. Use FFmpeg's -x265-params option to pass
 dolby-vision-profile and dolby-vision-rpu to x265. This build does not provide
@@ -113,14 +116,43 @@ export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$BUILD_CXXFLAGS"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib64/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export PATH="$PREFIX/bin:$PATH"
 
-clone_or_update() {
+clone_source_fresh() {
   local url=$1
   local directory=$2
+  local fresh_directory="${directory}.fresh.$$"
+  local previous_directory="${directory}.previous.$$"
 
-  if [[ -d "$directory/.git" ]]; then
-    git -C "$directory" pull --ff-only --depth 1
-  else
-    git clone --depth 1 "$url" "$directory"
+  if [[ -e "$fresh_directory" || -e "$previous_directory" ]]; then
+    echo "Temporary source checkout path already exists; refusing to overwrite it: $directory" >&2
+    return 1
+  fi
+
+  echo "Cloning a fresh source checkout: $directory"
+  if ! git clone --depth 1 "$url" "$fresh_directory"; then
+    rm -rf -- "$fresh_directory"
+    echo "Fresh clone failed for $url; existing checkout was left untouched." >&2
+    return 1
+  fi
+
+  if [[ -e "$directory" ]]; then
+    if ! mv -- "$directory" "$previous_directory"; then
+      rm -rf -- "$fresh_directory"
+      echo "Could not move existing source checkout aside: $directory" >&2
+      return 1
+    fi
+  fi
+
+  if ! mv -- "$fresh_directory" "$directory"; then
+    if [[ -e "$previous_directory" ]]; then
+      mv -- "$previous_directory" "$directory"
+    fi
+    rm -rf -- "$fresh_directory"
+    echo "Could not install fresh source checkout: $directory" >&2
+    return 1
+  fi
+
+  if [[ -e "$previous_directory" ]]; then
+    rm -rf -- "$previous_directory"
   fi
 }
 
@@ -174,7 +206,7 @@ build_nasm() (
 
 build_x264() (
   echo "==> Building x264"
-  clone_or_update https://code.videolan.org/videolan/x264.git "$SOURCES/x264"
+  clone_source_fresh https://code.videolan.org/videolan/x264.git "$SOURCES/x264"
   cd "$SOURCES/x264"
   ./configure \
     --prefix="$PREFIX" \
@@ -188,7 +220,7 @@ build_x264() (
 
 build_x265() (
   echo "==> Building x265 with 8-, 10-, and 12-bit support"
-  clone_or_update https://bitbucket.org/multicoreware/x265_git.git "$SOURCES/x265_git"
+  clone_source_fresh https://bitbucket.org/multicoreware/x265_git.git "$SOURCES/x265_git"
 
   local build_root="$SOURCES/x265_git/build/linux"
   local x265_cxxflags="$BUILD_CXXFLAGS -include cstdint"
@@ -304,7 +336,7 @@ build_lame() (
 
 build_opus() (
   echo "==> Building Opus"
-  clone_or_update https://github.com/xiph/opus.git "$SOURCES/opus"
+  clone_source_fresh https://github.com/xiph/opus.git "$SOURCES/opus"
   cd "$SOURCES/opus"
   ./autogen.sh
   ./configure \
@@ -317,7 +349,7 @@ build_opus() (
 
 build_libaom() (
   echo "==> Building libaom"
-  clone_or_update https://aomedia.googlesource.com/aom "$SOURCES/aom"
+  clone_source_fresh https://aomedia.googlesource.com/aom "$SOURCES/aom"
   cmake -S "$SOURCES/aom" -B "$SOURCES/aom/build-custom" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_FLAGS="$BUILD_CFLAGS" \
@@ -333,7 +365,7 @@ build_libaom() (
 
 build_svtav1() (
   echo "==> Building SVT-AV1"
-  clone_or_update https://gitlab.com/AOMediaCodec/SVT-AV1.git "$SOURCES/SVT-AV1"
+  clone_source_fresh https://gitlab.com/AOMediaCodec/SVT-AV1.git "$SOURCES/SVT-AV1"
   cmake -S "$SOURCES/SVT-AV1" -B "$SOURCES/SVT-AV1/build-custom" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_FLAGS="$BUILD_CFLAGS" \
@@ -348,7 +380,7 @@ build_svtav1() (
 
 build_libvpx() (
   echo "==> Building libvpx with high-bit-depth VP9 support"
-  clone_or_update https://chromium.googlesource.com/webm/libvpx.git "$SOURCES/libvpx"
+  clone_source_fresh https://chromium.googlesource.com/webm/libvpx.git "$SOURCES/libvpx"
   cd "$SOURCES/libvpx"
   ./configure \
     --prefix="$PREFIX" \
@@ -365,7 +397,7 @@ build_libvpx() (
 
 build_dav1d() (
   echo "==> Building dav1d"
-  clone_or_update https://code.videolan.org/videolan/dav1d.git "$SOURCES/dav1d"
+  clone_source_fresh https://code.videolan.org/videolan/dav1d.git "$SOURCES/dav1d"
   local source_dir="$SOURCES/dav1d"
   local build_dir="$source_dir/build-custom"
   if [[ ! -f "$source_dir/meson.build" ]]; then
@@ -391,7 +423,7 @@ build_dav1d() (
 
 build_ffmpeg() (
   echo "==> Building FFmpeg"
-  clone_or_update https://github.com/FFmpeg/FFmpeg.git "$SOURCES/ffmpeg"
+  clone_source_fresh https://github.com/FFmpeg/FFmpeg.git "$SOURCES/ffmpeg"
   cd "$SOURCES/ffmpeg"
   if ! pkg-config --exists x265; then
     echo "FFmpeg configuration requires x265 via pkg-config; x265.pc is not resolvable." >&2

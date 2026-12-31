@@ -26,7 +26,7 @@ public class BulkObservableCollection<T> :
 
         foreach (T item in collection)
         {
-            Add(item);
+            Items.Add(item);
         }
 
         OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
@@ -40,7 +40,7 @@ public class BulkObservableCollection<T> :
 
         foreach (T item in collection.ToList())
         {
-            Remove(item);
+            Items.Remove(item);
         }
 
         OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
@@ -65,7 +65,7 @@ public class BulkObservableCollection<T> :
             }
             else
             {
-                Add(item);
+                Items.Add(item);
             }
         }
     }
@@ -74,7 +74,7 @@ public class BulkObservableCollection<T> :
 
     public void Sort(Comparison<T> comparison = null)
     {
-        List<T> sortableList = new(this);
+        List<T> sortableList = [.. this];
         if (comparison is null)
         {
             sortableList.Sort();
