@@ -366,25 +366,30 @@ build_libvpx() (
 build_dav1d() (
   echo "==> Building dav1d"
   clone_or_update https://code.videolan.org/videolan/dav1d.git "$SOURCES/dav1d"
-  local build_dir="$SOURCES/dav1d/build-custom"
-  if [[ -f "$build_dir/meson-private/coredata.dat" ]]; then
-    meson setup --reconfigure "$build_dir" \
-      --buildtype=release \
-      --default-library=static \
-      --prefix="$PREFIX" \
-      --libdir=lib \
-      -Denable_tools=false \
-      -Denable_tests=false \
-      -Denable_examples=false
+  local source_dir="$SOURCES/dav1d"
+  local build_dir="$source_dir/build-custom"
+  if [[ ! -f "$source_dir/meson.build" ]]; then
+    echo "dav1d source checkout is missing $source_dir/meson.build." >&2
+    return 1
+  fi
+
+  local meson_options=(
+    --buildtype=release
+    --default-library=static
+    --prefix="$PREFIX"
+    --libdir=lib
+    -Denable_tools=false
+    -Denable_tests=false
+    -Denable_examples=false
+  )
+  if [[ -f "$build_dir/meson-private/coredata.dat" && -f "$build_dir/build.ninja" ]]; then
+    meson setup --reconfigure "${meson_options[@]}" "$build_dir"
   else
-    meson setup "$build_dir" "$SOURCES/dav1d" \
-      --buildtype=release \
-      --default-library=static \
-      --prefix="$PREFIX" \
-      --libdir=lib \
-      -Denable_tools=false \
-      -Denable_tests=false \
-      -Denable_examples=false
+    if [[ -e "$build_dir" ]]; then
+      echo "Removing incomplete dav1d build directory: $build_dir"
+      rm -rf -- "$build_dir"
+    fi
+    meson setup "${meson_options[@]}" "$build_dir" "$source_dir"
   fi
   ninja -C "$build_dir"
   ninja -C "$build_dir" install
