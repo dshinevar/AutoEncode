@@ -11,7 +11,14 @@ set -Eeuo pipefail
 
 readonly PREFIX="${FFMPEG_PREFIX:-$HOME/ffmpeg_build_custom}"
 readonly SOURCES="${FFMPEG_SOURCES:-$HOME/ffmpeg_sources_custom}"
-readonly LOG_FILE="${FFMPEG_BUILD_LOG:-$HOME/ffmpeg_build_custom.log}"
+LOG_HOME="$HOME"
+if [[ -n "${SUDO_USER:-}" ]]; then
+  sudo_user_home="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+  if [[ -n "$sudo_user_home" ]]; then
+    LOG_HOME="$sudo_user_home"
+  fi
+fi
+readonly LOG_FILE="${FFMPEG_BUILD_LOG:-$LOG_HOME/ffmpeg_build_custom.log}"
 readonly BUILD_CFLAGS="-O3 -march=native -mtune=native"
 readonly BUILD_CXXFLAGS="-O3 -march=native -mtune=native"
 
@@ -24,7 +31,7 @@ The custom sources and install prefix are separate from ffmpeg_build.sh:
   FFMPEG_PREFIX   install/build prefix (default: ~/ffmpeg_build_custom)
   FFMPEG_SOURCES  source tree (default: ~/ffmpeg_sources_custom)
   BUILD_JOBS      parallel build jobs (default: number of CPU cores)
-  FFMPEG_BUILD_LOG log file (default: ~/ffmpeg_build_custom.log)
+  FFMPEG_BUILD_LOG log file (default: invoking user's home/ffmpeg_build_custom.log)
 
 Dolby Vision encoding through libx265 requires a compatible Dolby Vision RPU
 file and profile. Use FFmpeg's -x265-params option to pass
@@ -72,6 +79,7 @@ fi
 
 mkdir -p "$(dirname "$LOG_FILE")"
 touch "$LOG_FILE"
+echo "Build log: $LOG_FILE"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 on_error() {
