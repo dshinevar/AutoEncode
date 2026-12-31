@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Linq;
+using System.Threading;
 
 namespace AutoEncodeServer.Managers;
 
@@ -25,7 +26,7 @@ public partial class EncodingJobManager :
     #endregion Dependencies
 
     #region Private Properties
-    private static readonly object _lock = new();
+    private static readonly Lock _lock = new();
     private ulong _idNumber = 1;
     private ulong IdNumber
     {
@@ -119,10 +120,8 @@ public partial class EncodingJobManager :
 
     private bool ExistsBySourceFileGuid(Guid sourceFileGuid)
     {
-        lock (_lock)
-        {
-            return _encodingJobQueue.Any(_ => _.SourceFileGuid == sourceFileGuid);
-        }
+        using Lock.Scope scope = _lock.EnterScope();
+        return _encodingJobQueue.Any(_ => _.SourceFileGuid == sourceFileGuid);
     }
 
     /// <summary> Gets first EncodingJobModel (not paused or in error) from list with the given status. </summary>
@@ -130,54 +129,44 @@ public partial class EncodingJobManager :
     /// <returns><see cref="IEncodingJobModel"/></returns>
     private IEncodingJobModel GetNextEncodingJobWithStatus(EncodingJobStatus status)
     {
-        lock (_lock)
-        {
-            return _encodingJobQueue.FirstOrDefault(x => x.Status.Equals(status) && (x.Paused is false) && (x.HasError is false) && (x.Canceled is false));
-        }
+        using Lock.Scope scope = _lock.EnterScope();
+        return _encodingJobQueue.FirstOrDefault(x => x.Status.Equals(status) && (x.Paused is false) && (x.HasError is false) && (x.Canceled is false));
     }
 
     /// <summary> Gets first EncodingJobModel (not paused or in error) from list that has finished encoding and needs post-processing </summary>
     /// <returns><see cref="IEncodingJobModel"/></returns>
     private IEncodingJobModel GetNextEncodingJobForPostProcessing()
     {
-        lock (_lock)
-        {
-            return _encodingJobQueue.FirstOrDefault(ej => ej.Status.Equals(EncodingJobStatus.ENCODED) &&
+        using Lock.Scope scope = _lock.EnterScope();
+        return _encodingJobQueue.FirstOrDefault(ej => ej.Status.Equals(EncodingJobStatus.ENCODED) &&
                                         ej.CompletedEncodingDateTime.HasValue &&
                                         ej.NeedsPostProcessing &&
                                         (ej.Paused is false) && (ej.HasError is false));
-        }
     }
 
     /// <summary>Gets encoding jobs that have been encoded and do not need post-processing. </summary>
     /// <returns>IReadOnlyList of <see cref="IEncodingJobModel>"/></returns>
     private IReadOnlyList<IEncodingJobModel> GetEncodedJobs()
     {
-        lock (_lock)
-        {
-            return _encodingJobQueue.Where(ej => ej.Status.Equals(EncodingJobStatus.ENCODED) &&
+        using Lock.Scope scope = _lock.EnterScope();
+        return [.. _encodingJobQueue.Where(ej => ej.Status.Equals(EncodingJobStatus.ENCODED) &&
                                             ej.CompletedEncodingDateTime.HasValue &&
-                                            ej.NeedsPostProcessing is false).ToList();
-        }
+                                            ej.NeedsPostProcessing is false)];
     }
 
     /// <summary>Gets encoding jobs that have been post-processed (and completed encoding). </summary>
     /// <returns>IReadOnlyList of <see cref="IEncodingJobModel>"/></returns>
     private IReadOnlyList<IEncodingJobModel> GetPostProcessedJobs()
     {
-        lock (_lock)
-        {
-            return _encodingJobQueue.Where(ej => ej.Status.Equals(EncodingJobStatus.POST_PROCESSED) &&
-                                            ej.CompletedPostProcessingTime.HasValue).ToList();
-        }
+        using Lock.Scope scope = _lock.EnterScope();    
+        return [.. _encodingJobQueue.Where(ej => ej.Status.Equals(EncodingJobStatus.POST_PROCESSED) &&
+                                            ej.CompletedPostProcessingTime.HasValue)];
     }
 
     private IReadOnlyList<IEncodingJobModel> GetErroredJobs()
     {
-        lock (_lock)
-        {
-            return _encodingJobQueue.Where(ej => ej.HasError).ToList();
-        }
+        using Lock.Scope scope = _lock.EnterScope();
+        return [.. _encodingJobQueue.Where(ej => ej.HasError)];
     }
 
     /*

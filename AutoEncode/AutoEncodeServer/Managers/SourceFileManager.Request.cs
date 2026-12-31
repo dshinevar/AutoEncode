@@ -9,23 +9,22 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 
 namespace AutoEncodeServer.Managers;
 
 // REQUESTS
 public partial class SourceFileManager : ISourceFileManager
 {
-    private static readonly object _lock = new();
+    private static readonly Lock _lock = new();
 
     #region Request Processing
     public Dictionary<string, IEnumerable<SourceFileData>> RequestSourceFiles()
     {
         if (_updatingSourceFilesMRE.WaitOne(TimeSpan.FromSeconds(45)))
         {
-            lock (_lock)
-            {
-                return _sourceFiles.Values.GroupBy(sf => sf.SearchDirectoryName).ToDictionary(x => x.Key, x => x.Select(sf => sf.ToData()));
-            }
+            using Lock.Scope scope = _lock.EnterScope();
+            return _sourceFiles.Values.GroupBy(sf => sf.SearchDirectoryName).ToDictionary(x => x.Key, x => x.Select(sf => sf.ToData()));
         }
 
         return null;
@@ -38,6 +37,7 @@ public partial class SourceFileManager : ISourceFileManager
         {
             if (_updatingSourceFilesMRE.WaitOne(TimeSpan.FromSeconds(45)))
             {
+                using Lock.Scope scope = _lock.EnterScope();
                 if (_sourceFiles.TryGetValue(sourceFileGuid, out sourceFileModel) is true)
                 {
                     EncodingJobManagerConnection.CreateEncodingJob(sourceFileModel);
@@ -56,11 +56,12 @@ public partial class SourceFileManager : ISourceFileManager
         {
             if (_updatingSourceFilesMRE.WaitOne(TimeSpan.FromSeconds(45)))
             {
+                using Lock.Scope scope = _lock.EnterScope();
                 foreach (Guid sourceFileGuid in sourceFileGuids)
                 {
                     if (_sourceFiles.TryGetValue(sourceFileGuid, out ISourceFileModel sourceFileModel) is true)
                     {
-                        EncodingJobManagerConnection.CreateEncodingJob(sourceFileModel);
+                        EncodingJobManagerConnection.CreateEncodingJob(sourceFileModel); 
                     }
                 }
             }
@@ -73,6 +74,7 @@ public partial class SourceFileManager : ISourceFileManager
 
     private void UpdateSourceFileEncodingStatusFromEncodingJobStatus(Guid sourceFileGuid, EncodingJobStatus? encodingJobStatus)
     {
+        using Lock.Scope scope = _lock.EnterScope();
         if (_sourceFiles.TryGetValue(sourceFileGuid, out ISourceFileModel sourceFile) is true)
         {
             bool destinationFileExists = File.Exists(sourceFile.DestinationFullPath);

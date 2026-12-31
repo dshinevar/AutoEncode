@@ -46,7 +46,7 @@ public partial class EncodingJobManager : IEncodingJobManager
                     IEncodingJobModel newEncodingJob = EncodingJobModelFactory.Create(IdNumber, sourceFile.Guid, sourceFile.FullPath, sourceFile.DestinationFullPath, updatedPostProcessingSettings);
                     newEncodingJob.EncodingJobStatusChanged += EncodingJob_EncodingJobStatusChanged;
 
-                    lock (_lock)
+                    using Lock.Scope scope = _lock.EnterScope();
                     {
                         _encodingJobQueue.Add(newEncodingJob);
                     }
@@ -106,7 +106,7 @@ public partial class EncodingJobManager : IEncodingJobManager
         IEncodingJobModel job = null;
         try
         {
-            lock (_lock)
+            using Lock.Scope scope = _lock.EnterScope();
             {
                 job = _encodingJobQueue.SingleOrDefault(encodingJob => encodingJob.Id == id);
                 if (job is not null)
@@ -137,7 +137,7 @@ public partial class EncodingJobManager : IEncodingJobManager
         IEncodingJobModel job = null;
         try
         {
-            lock (_lock)
+            using Lock.Scope scope = _lock.EnterScope();
             {
                 job = _encodingJobQueue.FirstOrDefault(encodingJob => encodingJob.Id == id);
                 job?.Cancel();
@@ -154,7 +154,7 @@ public partial class EncodingJobManager : IEncodingJobManager
         IEncodingJobModel job = null;
         try
         {
-            lock (_lock)
+            using Lock.Scope scope = _lock.EnterScope();
             {
                 job = _encodingJobQueue.FirstOrDefault(encodingJob => encodingJob.Id == id);
                 job?.Pause();
@@ -171,7 +171,7 @@ public partial class EncodingJobManager : IEncodingJobManager
         IEncodingJobModel job = null;
         try
         {
-            lock (_lock)
+            using Lock.Scope scope = _lock.EnterScope();
             {
                 job = _encodingJobQueue.FirstOrDefault(encodingJob => encodingJob.Id == id);
                 job?.Resume();
@@ -190,7 +190,7 @@ public partial class EncodingJobManager : IEncodingJobManager
         IEncodingJobModel job = null;
         try
         {
-            lock (_lock)
+            using Lock.Scope scope = _lock.EnterScope();
             {
                 job = _encodingJobQueue.FirstOrDefault(encodingJob => encodingJob.Id == id);
                 job?.Pause();
@@ -210,18 +210,14 @@ public partial class EncodingJobManager : IEncodingJobManager
 
     public IEnumerable<EncodingJobData> GetEncodingJobQueue()
     {
-        lock (_lock)
-        {
-            return _encodingJobQueue.Select(encodingJob => encodingJob.ToEncodingJobData()).ToList();
-        }
+        using Lock.Scope scope = _lock.EnterScope();
+        return _encodingJobQueue.Select(encodingJob => encodingJob.ToEncodingJobData()).ToList();
     }
 
     public EncodingJobStatus? GetEncodingJobStatusBySourceFileGuid(Guid sourceFileGuid)
     {
-        lock (_lock)
-        {
-            return _encodingJobQueue.FirstOrDefault(ej => ej.SourceFileGuid == sourceFileGuid)?.Status;
-        }
+        using Lock.Scope scope = _lock.EnterScope();
+        return _encodingJobQueue.FirstOrDefault(ej => ej.SourceFileGuid == sourceFileGuid)?.Status;
     }
     #endregion Get Requests
 
